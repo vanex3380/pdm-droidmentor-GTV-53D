@@ -88,16 +88,16 @@ fun TitleScreen(onNavigate: (Screen) -> Unit,
                 horizontalAlignment = Alignment.CenterHorizontally) {
                 Button(onClick = {onNewChat()}, modifier = Modifier.width(240.dp), shape = RectangleShape) {
                     Text(
-                        text = "New Chat",
+                        text = "Nova conversa",
                         textAlign = TextAlign.Center,
-                        fontSize = 30.sp
+                        fontSize = 26.sp, // cabe numa linha nos 240 dp
                     )
                 }
                 Button(onClick = {onNavigate(Screen.CHAT_HISTORY)}, modifier = Modifier.width(240.dp).padding(top=8.dp), shape = RectangleShape) {
                     Text(
-                        text = "Chat History",
+                        text = "Histórico",
                         textAlign = TextAlign.Center,
-                        fontSize = 30.sp
+                        fontSize = 26.sp
 
                     )
                 }

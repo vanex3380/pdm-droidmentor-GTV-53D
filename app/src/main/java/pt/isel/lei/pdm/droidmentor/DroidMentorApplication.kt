@@ -61,7 +61,7 @@ class DroidMentorApplication : Application(), DependencyContainer {
                 socketTimeoutMillis = 60_000
             }
             install(Logging) {
-                level = LogLevel.ALL
+                level = LogLevel.HEADERS // pedido, código de resposta e cabeçalhos; o corpo (as conversas) não vai para o Logcat
                 logger = object : Logger {
                     override fun log(message: String) {
                         Log.d("KtorClient", message)
@@ -79,7 +79,7 @@ class DroidMentorApplication : Application(), DependencyContainer {
     }
 
     override val conversationRepository: ConversationRepository by lazy {
-        RoomConversationRepository(database.conversationDao())
+        RoomConversationRepository(database) // a BD inteira: precisa dela para as transações
     }
 
     override val apiKeyRepository: ApiKeyRepository by lazy {

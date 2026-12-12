@@ -110,17 +110,40 @@ class GeminiChatServiceTests {
     }
 
     @Test
-    fun `429 maps to RateLimitExceededException`() = runTest {
-        val service = service { respond("{}", HttpStatusCode.TooManyRequests, jsonHeaders) }
+    fun `429 maps to RateLimitExceededException and is not retried`() = runTest {
+        var requests = 0
+        val service = service {
+            requests++
+            respond("{}", HttpStatusCode.TooManyRequests, jsonHeaders)
+        }
 
         assertTrue(service.reply(history).exceptionOrNull() is RateLimitExceededException)
+        assertEquals(1, requests) // repetir não resolve um limite de quota
     }
 
     @Test
-    fun `503 maps to ServiceUnavailableException`() = runTest {
-        val service = service { respond("{}", HttpStatusCode.ServiceUnavailable, jsonHeaders) }
+    fun `503 is retried and maps to ServiceUnavailableException if it persists`() = runTest {
+        var requests = 0
+        val service = service {
+            requests++
+            respond("{}", HttpStatusCode.ServiceUnavailable, jsonHeaders)
+        }
 
         assertTrue(service.reply(history).exceptionOrNull() is ServiceUnavailableException)
+        assertEquals(3, requests) // 1 pedido + 2 repetições (o runTest salta os delays)
+    }
+
+    @Test
+    fun `a 503 followed by a 200 returns the answer`() = runTest {
+        var requests = 0
+        val service = service {
+            requests++
+            if (requests == 1) respond("{}", HttpStatusCode.ServiceUnavailable, jsonHeaders)
+            else respond(okBody, HttpStatusCode.OK, jsonHeaders)
+        }
+
+        assertEquals(Message(Role.MODEL, "Um objeto"), service.reply(history).getOrNull())
+        assertEquals(2, requests)
     }
 
     @Test

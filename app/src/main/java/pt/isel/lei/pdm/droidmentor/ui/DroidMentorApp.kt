@@ -1,6 +1,7 @@
 package pt.isel.lei.pdm.droidmentor.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -8,6 +9,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
 
 enum class Screen { TITLE, SETTINGS, ABOUT, CHAT_HISTORY, ACTIVE_CHAT }
 
@@ -36,14 +38,18 @@ fun DroidMentorApp(
         }
     }
 
-    Surface {
+    // Nova conversa: igual a partir do Title e do Histórico
+    val startNewChat = {
+        chatVm.startNew()
+        currentScreen = Screen.ACTIVE_CHAT
+    }
+
+    // Edge-to-edge: afasta o conteúdo das barras do sistema e do teclado (como no 8Puzzle)
+    Surface(modifier = Modifier.safeDrawingPadding()) {
         when (currentScreen) {
             Screen.TITLE -> TitleScreen(
                 onNavigate = { currentScreen = it },
-                onNewChat = {
-                    chatVm.startNew()
-                    currentScreen = Screen.ACTIVE_CHAT
-                },
+                onNewChat = startNewChat,
             )
             Screen.SETTINGS -> SettingsScreen(
                 vm = settingsVm,
@@ -57,6 +63,7 @@ fun DroidMentorApp(
                     chatVm.open(id) // diz ao VM do chat que conversa mostrar
                     currentScreen = Screen.ACTIVE_CHAT
                 },
+                onNewChat = startNewChat,
             )
             Screen.ACTIVE_CHAT -> ActiveChatScreen(
                 vm = chatVm,

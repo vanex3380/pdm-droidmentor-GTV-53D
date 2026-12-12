@@ -28,11 +28,16 @@ sealed interface ChatStatus {
     data class Error(val message: String) : ChatStatus
 }
 
+// Mensagem a ser editada dentro da bolha: posição na conversa + texto atual
+data class Editing(val index: Int, val text: String)
+
 // Tudo o que o ecrã precisa para se desenhar
 data class ActiveChatUiState(
     val title: String = "Nova conversa",
     val messages: List<Message> = emptyList(), // mensagens guardadas
     val pending: Message? = null,              // pergunta à espera de resposta (ainda não guardada)
+    val cutAt: Int? = null,                    // reescrita em curso: só se mostram as mensagens antes desta posição
+    val editing: Editing? = null,              // null = nenhuma bolha em edição
     val input: String = "",                    // texto na caixa de escrita
     val status: ChatStatus = ChatStatus.Idle,
 )
@@ -82,7 +87,7 @@ class ActiveChatViewModel(
 
     fun send() {
         val text = _state.value.input.trim()
-        if (text.isEmpty() || _state.value.status is ChatStatus.Sending) return // evita envio duplo
+        if (text.isEmpty() || isBusy()) return // evita envio duplo
 
         // Requisito: verificar a rede antes de qualquer pedido; o texto fica na caixa
         if (!connectivity.isOnline()) {
@@ -101,10 +106,8 @@ class ActiveChatViewModel(
 
             chatService.reply(saved + question)
                 .onSuccess { answer ->
-                    // Só agora se grava: a BD guarda sempre pares pergunta-resposta
-                    val targetId = id ?: repository.create(text.take(TITLE_LENGTH)).id
-                    repository.addMessage(targetId, question)
-                    repository.addMessage(targetId, answer)
+                    // Só agora se grava, numa única escrita atómica (cria a conversa se for nova)
+                    val targetId = repository.addExchange(id, text.take(TITLE_LENGTH), question, answer)
                     if (session == mySession) { // o utilizador ainda está nesta conversa
                         if (id == null) observe(targetId) // conversa acabada de criar
                         _state.update { it.copy(status = ChatStatus.Idle) }
@@ -124,6 +127,78 @@ class ActiveChatViewModel(
         }
     }
 
+    // ✏️: a bolha da pergunta na posição index passa a caixa de edição
+    fun startEdit(index: Int) {
+        val message = _state.value.messages.getOrNull(index)
+        if (isBusy() || message?.role != Role.USER) return // só perguntas, uma de cada vez
+        _state.update { it.copy(editing = Editing(index, message.text), status = ChatStatus.Idle) }
+    }
+
+    fun onEditChange(text: String) {
+        _state.update { it.copy(editing = it.editing?.copy(text = text)) }
+    }
+
+    fun cancelEdit() {
+        _state.update { it.copy(editing = null, status = ChatStatus.Idle) }
+    }
+
+    // Reenviar: reescreve a conversa a partir da pergunta editada
+    fun submitEdit() {
+        val editing = _state.value.editing ?: return
+        val text = editing.text.trim()
+        if (text.isEmpty() || _state.value.status is ChatStatus.Sending) return
+        rewrite(editing.index, text, fromEdit = true)
+    }
+
+    // 🔄: nova resposta para a mesma pergunta = reescrever a partir dela com o mesmo texto
+    fun regenerate(answerIndex: Int) {
+        val messages = _state.value.messages
+        if (isBusy() || messages.getOrNull(answerIndex)?.role != Role.MODEL) return
+        val question = messages.getOrNull(answerIndex - 1) ?: return
+        if (question.role != Role.USER) return
+        rewrite(answerIndex - 1, question.text, fromEdit = false)
+    }
+
+    // Base da edição e da regeneração. Como no send(): só grava se o Gemini responder
+    private fun rewrite(fromIndex: Int, text: String, fromEdit: Boolean) {
+        val id = conversationId ?: return // só existe reescrita numa conversa guardada
+
+        if (!connectivity.isOnline()) {
+            _state.update { it.copy(status = ChatStatus.Error(OFFLINE_MESSAGE)) } // a edição continua aberta
+            return
+        }
+
+        val question = Message(Role.USER, text)
+        val history = _state.value.messages.take(fromIndex) + question // só o que vem antes conta
+        val mySession = session
+        // O ecrã corta a conversa e mostra a pergunta como pendente; a BD ainda não mudou
+        _state.update { it.copy(editing = null, pending = question, cutAt = fromIndex, status = ChatStatus.Sending) }
+
+        viewModelScope.launch {
+            chatService.reply(history)
+                .onSuccess { answer ->
+                    repository.rewrite(id, fromIndex, question, answer) // apagar + inserir, atómico
+                    if (session == mySession) _state.update { it.copy(status = ChatStatus.Idle) }
+                }
+                .onFailure { error ->
+                    // Nada mudou na BD: a conversa original volta; numa edição, o texto fica na caixa
+                    if (session == mySession)
+                        _state.update {
+                            it.copy(
+                                pending = null,
+                                cutAt = null,
+                                editing = if (fromEdit) Editing(fromIndex, text) else null,
+                                status = ChatStatus.Error(error.toUserMessage()),
+                            )
+                        }
+                }
+        }
+    }
+
+    // A enviar ou a editar: não se começa outra ação
+    private fun isBusy(): Boolean =
+        _state.value.status is ChatStatus.Sending || _state.value.editing != null
+
     private fun reset() {
         session++
         observationJob?.cancel()
@@ -141,8 +216,13 @@ class ActiveChatViewModel(
             repository.conversation(id).collect { conversation ->
                 if (conversation != null)
                     _state.update {
-                        // A pergunta já está guardada: deixa de ser "pendente"
-                        it.copy(title = conversation.title, messages = conversation.messages, pending = null)
+                        // A troca já está guardada: deixa de haver pendente e corte
+                        it.copy(
+                            title = conversation.title,
+                            messages = conversation.messages,
+                            pending = null,
+                            cutAt = null,
+                        )
                     }
             }
         }
@@ -150,7 +230,7 @@ class ActiveChatViewModel(
 
     private companion object {
         const val TITLE_LENGTH = 30
-        const val OFFLINE_MESSAGE = "Sem ligação à rede. Tente novamente mais tarde."
+        const val OFFLINE_MESSAGE = "Sem ligação à rede. Tenta novamente mais tarde."
     }
 }
 

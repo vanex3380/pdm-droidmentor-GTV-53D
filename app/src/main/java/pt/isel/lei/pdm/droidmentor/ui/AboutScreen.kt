@@ -89,7 +89,7 @@ fun AboutScreen(onNavigate: (Screen) -> Unit) {
             )
             Text(text = "Tomás Duarte Nº52971", fontSize = 14.sp)
             Text(text = "Guilherme Nobre Nº52970", fontSize = 14.sp)
-            Text(text = "Valentin Sukhar Nº52678", fontSize = 14.sp)
+            Text(text = "Valentim Sukhar Nº52678", fontSize = 14.sp)
             }
         }
 

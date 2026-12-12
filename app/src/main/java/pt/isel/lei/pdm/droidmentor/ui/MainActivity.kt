@@ -16,7 +16,12 @@ class MainActivity : ComponentActivity() {
 
     // Os ViewModels sobrevivem à rotação; a lambda só corre na primeira criação
     private val historyVm by viewModels<ChatHistoryViewModel> {
-        viewModelInit { ChatHistoryViewModel(container.conversationRepository) }
+        viewModelInit {
+            ChatHistoryViewModel(
+                container.conversationRepository,
+                container.activeConversationRepository,
+            )
+        }
     }
     private val chatVm by viewModels<ActiveChatViewModel> {
         viewModelInit {

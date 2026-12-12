@@ -41,7 +41,15 @@ class ActiveChatViewModelTests {
     private val chat = StubChatService(Result.success(answer))
     private val active = InMemoryActiveConversationRepository()
     private val connectivity = FakeConnectivityChecker(online = true)
-    private val vm = ActiveChatViewModel(repository, chat, active, connectivity)
+
+    // lazy: criado já dentro do teste, depois de a regra trocar o Dispatchers.Main
+    private val vm by lazy { ActiveChatViewModel(repository, chat, active, connectivity) }
+
+    // Conversa "1" (Abecedário): A, B, C, D
+    private val a = Message(Role.USER, "A")
+    private val b = Message(Role.MODEL, "B")
+    private val c = Message(Role.USER, "C")
+    private val d = Message(Role.MODEL, "D")
 
     @Test
     fun `without network it shows an error, keeps the text and makes no request`() = runTest {
@@ -130,5 +138,99 @@ class ActiveChatViewModelTests {
 
         assertFalse(vm.restoreActiveConversation())
         assertNull(active.activeConversationId.first())
+    }
+
+    @Test
+    fun `editing a model message is ignored`() = runTest {
+        vm.open("1")
+
+        vm.startEdit(1) // "B" é do modelo
+
+        assertNull(vm.state.value.editing)
+    }
+
+    @Test
+    fun `edit sends only the earlier history plus the edited question and replaces the rest`() = runTest {
+        vm.open("1")
+        vm.startEdit(2) // "C"
+        vm.onEditChange("C2")
+
+        vm.submitEdit()
+        advanceUntilIdle()
+
+        val edited = Message(Role.USER, "C2")
+        assertEquals(listOf(a, b, edited), chat.requests.single()) // o que vinha depois já não conta
+        val state = vm.state.value
+        assertEquals(listOf(a, b, edited, answer), state.messages) // "D" foi substituída
+        assertNull(state.editing)
+        assertNull(state.cutAt)
+        assertEquals(ChatStatus.Idle, state.status)
+        assertEquals("Abecedário", state.title) // o título mantém-se
+    }
+
+    @Test
+    fun `failed edit keeps the original conversation and the edited text`() = runTest {
+        chat.result = Result.failure(RateLimitExceededException())
+        vm.open("1")
+        vm.startEdit(2)
+        vm.onEditChange("C2")
+
+        vm.submitEdit()
+        advanceUntilIdle()
+
+        val state = vm.state.value
+        assertEquals(listOf(a, b, c, d), state.messages) // nada mudou na BD
+        assertEquals(listOf(a, b, c, d), repository.conversation("1").first()?.messages)
+        assertEquals(Editing(2, "C2"), state.editing) // pode tentar de novo
+        assertNull(state.cutAt)
+        assertNull(state.pending)
+        assertTrue(state.status is ChatStatus.Error)
+    }
+
+    @Test
+    fun `edit without network keeps the edit open and makes no request`() = runTest {
+        connectivity.online = false
+        vm.open("1")
+        vm.startEdit(0)
+        vm.onEditChange("A2")
+
+        vm.submitEdit()
+
+        assertTrue(chat.requests.isEmpty())
+        assertEquals(Editing(0, "A2"), vm.state.value.editing)
+        assertTrue(vm.state.value.status is ChatStatus.Error)
+    }
+
+    @Test
+    fun `cancel edit leaves edit mode without sending`() = runTest {
+        vm.open("1")
+        vm.startEdit(2)
+        vm.onEditChange("C2")
+
+        vm.cancelEdit()
+
+        assertNull(vm.state.value.editing)
+        assertTrue(chat.requests.isEmpty())
+        assertEquals(listOf(a, b, c, d), vm.state.value.messages)
+    }
+
+    @Test
+    fun `regenerate sends the history up to the question and replaces the answer`() = runTest {
+        vm.open("1")
+
+        vm.regenerate(3) // nova resposta para "C"
+        advanceUntilIdle()
+
+        assertEquals(listOf(a, b, c), chat.requests.single())
+        assertEquals(listOf(a, b, c, answer), vm.state.value.messages)
+    }
+
+    @Test
+    fun `regenerate on a user message is ignored`() = runTest {
+        vm.open("1")
+
+        vm.regenerate(2) // "C" é do utilizador
+
+        assertTrue(chat.requests.isEmpty())
     }
 }

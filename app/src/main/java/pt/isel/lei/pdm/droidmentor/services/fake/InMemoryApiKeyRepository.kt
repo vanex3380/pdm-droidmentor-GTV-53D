@@ -4,7 +4,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import pt.isel.lei.pdm.droidmentor.services.ApiKeyRepository
 
-// Chave em memória (o DataStore substitui-o no passo 3b)
+// Chave em memória, usada nos testes (a app usa o DataStoreApiKeyRepository)
 class InMemoryApiKeyRepository : ApiKeyRepository {
     private val key = MutableStateFlow<String?>(null)
 

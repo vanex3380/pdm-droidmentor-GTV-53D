@@ -59,6 +59,9 @@ dependencies {
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
+    // Markdown nas respostas do modelo
+    implementation(libs.markdown.renderer)
+    implementation(libs.markdown.renderer.m3)
     testImplementation(libs.junit)
     testImplementation(libs.ktor.client.mock) // simular respostas HTTP (200/429/500) nos testes
     testImplementation(libs.kotlinx.coroutines.test) // runTest e Dispatchers.Main nos testes

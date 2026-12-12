@@ -10,7 +10,8 @@ import pt.isel.lei.pdm.droidmentor.domain.Role
 import pt.isel.lei.pdm.droidmentor.services.ConversationRepository
 import java.util.UUID
 
-// Repositório em memória: perde tudo ao fechar a app (o Room substitui-o no passo 3c)
+// Repositório em memória, usado nos testes (a app usa o RoomConversationRepository)
+// Cada escrita é um único update, por isso também é atómica
 class InMemoryConversationRepository : ConversationRepository {
 
     // Estado atual: id -> conversa. StateFlow avisa os observadores a cada mudança
@@ -22,21 +23,34 @@ class InMemoryConversationRepository : ConversationRepository {
     override fun conversation(id: String): Flow<Conversation?> =
         store.map { it[id] }
 
-    override suspend fun create(title: String): Conversation {
-        val conversation = Conversation(id = UUID.randomUUID().toString(), title = title)
-        store.update { it + (conversation.id to conversation) } // update é atómico
-        return conversation
+    override suspend fun addExchange(
+        conversationId: String?,
+        title: String,
+        question: Message,
+        answer: Message,
+    ): String {
+        val id = conversationId ?: UUID.randomUUID().toString()
+        store.update { current ->
+            val conversation = current[id] ?: Conversation(id = id, title = title)
+            current + (id to conversation.addMessage(question).addMessage(answer)) // domínio imutável
+        }
+        return id
     }
 
-    override suspend fun addMessage(conversationId: String, message: Message) {
+    override suspend fun rewrite(conversationId: String, fromIndex: Int, question: Message, answer: Message) {
         store.update { current ->
             val conversation = current[conversationId] ?: return@update current
-            current + (conversationId to conversation.addMessage(message)) // domínio imutável
+            current + (conversationId to conversation.rewriteFrom(fromIndex, question, answer)) // regra no domínio
         }
+    }
+
+    // As mensagens vivem dentro da Conversation, por isso saem com ela
+    override suspend fun delete(id: String) {
+        store.update { it - id }
     }
 }
 
-// Dados iniciais (os mesmos de DroidMentorApp.fakeConversations)
+// Conversas iniciais usadas pelos testes
 private val sampleConversations = listOf(
     Conversation(
         id = "1",

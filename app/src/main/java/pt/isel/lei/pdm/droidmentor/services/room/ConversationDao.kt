@@ -22,4 +22,16 @@ interface ConversationDao {
 
     @Insert
     suspend fun insertMessage(message: MessageEntity)
+
+    // A FK com CASCADE apaga as mensagens da conversa na mesma instrução
+    @Query("DELETE FROM conversations WHERE id = :id")
+    suspend fun deleteConversation(id: String)
+
+    // Ids das mensagens pela ordem da conversa: a posição N corresponde a ids[N]
+    @Query("SELECT id FROM messages WHERE conversationId = :conversationId ORDER BY id")
+    suspend fun getMessageIds(conversationId: String): List<Long>
+
+    // Apaga a mensagem fromId e todas as seguintes da mesma conversa
+    @Query("DELETE FROM messages WHERE conversationId = :conversationId AND id >= :fromId")
+    suspend fun deleteMessagesFrom(conversationId: String, fromId: Long)
 }

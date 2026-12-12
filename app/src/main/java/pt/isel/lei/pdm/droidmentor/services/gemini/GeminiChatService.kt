@@ -10,6 +10,7 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpStatusCode
 import io.ktor.http.contentType
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import pt.isel.lei.pdm.droidmentor.domain.Message
 import pt.isel.lei.pdm.droidmentor.services.ApiKeyRepository
@@ -28,7 +29,20 @@ class GeminiChatService(
     private val apiKeyRepository: ApiKeyRepository,
 ) : ChatService {
 
-    override suspend fun reply(history: List<Message>): Result<Message> = try {
+    // 500/503/504 costumam ser sobrecarga passageira da Google: repete com uma pausa crescente
+    // Os outros erros (chave, limite, rede) não se resolvem a repetir, por isso saem logo
+    override suspend fun reply(history: List<Message>): Result<Message> {
+        var result = request(history)
+        repeat(MAX_RETRIES) { retry ->
+            if (result.exceptionOrNull() !is ServiceUnavailableException) return result
+            delay(RETRY_DELAY_MS * (retry + 1)) // 1 s, depois 2 s; cancela-se com o viewModelScope
+            result = request(history)
+        }
+        return result
+    }
+
+    // Um único pedido ao Gemini
+    private suspend fun request(history: List<Message>): Result<Message> = try {
         val key = apiKeyRepository.apiKey.first() // chave atual (BYOK)
         if (key == null) {
             Result.failure(MissingApiKeyException())
@@ -81,6 +95,8 @@ class GeminiChatService(
         const val API_KEY_HEADER = "x-goog-api-key"
 
         private const val MODEL = "gemini-3.1-flash-lite"
+        private const val MAX_RETRIES = 2         // até 3 pedidos no total
+        private const val RETRY_DELAY_MS = 1_000L
         private const val URL =
             "https://generativelanguage.googleapis.com/v1beta/models/$MODEL:generateContent"
 

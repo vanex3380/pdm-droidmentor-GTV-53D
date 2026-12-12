@@ -16,15 +16,19 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +40,8 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownTypography
 import pt.isel.lei.pdm.droidmentor.domain.Role
 
 @Composable
@@ -45,6 +51,27 @@ fun ActiveChatScreen(
 ) {
     // O ecrã desenha o estado do VM e reporta-lhe os eventos
     val state by vm.state.collectAsStateWithLifecycle()
+
+    // Numa reescrita em curso, as mensagens a partir do corte já não contam
+    val shown = state.cutAt?.let { state.messages.take(it) } ?: state.messages
+    val bubbles = shown + listOfNotNull(state.pending)
+
+    // Títulos do Markdown à escala de uma bolha de chat
+    val typography = markdownTypography(
+        h1 = MaterialTheme.typography.titleLarge,
+        h2 = MaterialTheme.typography.titleMedium,
+        h3 = MaterialTheme.typography.titleSmall,
+    )
+
+    // Scroll automático: sempre que aparece uma bolha nova, salta para ela (padrão do DemoGameVault)
+    val listState = rememberLazyListState()
+    LaunchedEffect(bubbles.size) {
+        if (bubbles.isNotEmpty()) listState.scrollToItem(bubbles.lastIndex)
+    }
+    // Ao começar a editar, mostra a bolha em edição
+    LaunchedEffect(state.editing?.index) {
+        state.editing?.let { listState.scrollToItem(it.index) }
+    }
 
     Column(
         modifier = Modifier
@@ -69,37 +96,59 @@ fun ActiveChatScreen(
                 modifier = Modifier.padding(top = 24.dp, start = 12.dp),
                 fontSize = 22.sp,
                 fontWeight = FontWeight.Bold,
+                maxLines = 1,
             )
         }
 
-        Column(
+        // Lazy: só compõe as bolhas visíveis
+        LazyColumn(
+            state = listState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState()), // respostas longas fazem scroll
+                .fillMaxWidth(),
         ) {
-            // mensagens guardadas + a pergunta à espera de resposta
-            val bubbles = state.messages + listOfNotNull(state.pending)
-
-            bubbles.forEach { msg ->
+            itemsIndexed(bubbles) { index, msg ->
                 val isUser = msg.role == Role.USER
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(vertical = 4.dp),
-                    horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
-                ) {
-                    Text(
-                        text = msg.text,
-                        color = Color.White,
+                val isPending = msg === state.pending
+                // Botões só aparecem quando não há envio nem outra edição em curso
+                val canAct = !isPending && state.editing == null && state.status !is ChatStatus.Sending
+                val editing = state.editing
+
+                if (editing != null && editing.index == index) {
+                    EditBubble(
+                        text = editing.text,
+                        onChange = vm::onEditChange,
+                        onCancel = vm::cancelEdit,
+                        onSubmit = vm::submitEdit,
+                    )
+                } else {
+                    Row(
                         modifier = Modifier
-                            .alpha(if (msg === state.pending) 0.6f else 1f) // ainda não guardada
+                            .fillMaxWidth()
+                            .padding(vertical = 4.dp),
+                        horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        val bubble = Modifier
+                            .weight(1f, fill = false) // a bolha encolhe para dar espaço ao botão
+                            .alpha(if (isPending) 0.6f else 1f) // ainda não guardada
                             .background(
-                                color = if (isUser) Color(0xFF2962FF) else Color(0xFF424242),
+                                // modelo: cor do tema, para o Markdown ter contraste em modo claro e escuro
+                                color = if (isUser) Color(0xFF2962FF) else MaterialTheme.colorScheme.surfaceVariant,
                                 shape = RoundedCornerShape(16.dp), // aguenta várias linhas
                             )
-                            .padding(10.dp),
-                    )
+                            .padding(10.dp)
+
+                        if (isUser) {
+                            if (canAct)
+                                IconButton(onClick = { vm.startEdit(index) }) { Text(text = "✏️") }
+                            Text(text = msg.text, color = Color.White, modifier = bubble) // texto simples
+                        } else {
+                            Markdown(content = msg.text, typography = typography, modifier = bubble)
+                            if (canAct)
+                                IconButton(onClick = { vm.regenerate(index) }) { Text(text = "🔄") }
+                        }
+                    }
                 }
             }
         }
@@ -115,28 +164,60 @@ fun ActiveChatScreen(
             )
         }
 
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(56.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TextField(
-                value = state.input,
-                onValueChange = vm::onInputChange,
-                label = { Text("Mensagem") },
-                singleLine = true,
+        // Durante a edição a caixa de baixo desaparece: escreve-se na própria bolha
+        if (state.editing == null) {
+            Row(
                 modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight(),
-            )
-            Button(
-                onClick = vm::send,
-                enabled = state.status !is ChatStatus.Sending, // não envia duas vezes
-                modifier = Modifier.fillMaxHeight(),
+                    .fillMaxWidth()
+                    .height(56.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                Text(text = "Enviar", fontSize = 12.sp, maxLines = 1)
+                TextField(
+                    value = state.input,
+                    onValueChange = vm::onInputChange,
+                    label = { Text("Mensagem") },
+                    singleLine = true,
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                )
+                Button(
+                    onClick = vm::send,
+                    enabled = state.status !is ChatStatus.Sending, // não envia duas vezes
+                    modifier = Modifier.fillMaxHeight(),
+                ) {
+                    Text(text = "Enviar", fontSize = 12.sp, maxLines = 1)
+                }
             }
+        }
+    }
+}
+
+// A bolha transformada em caixa de texto: cresce com o texto até 8 linhas
+@Composable
+private fun EditBubble(
+    text: String,
+    onChange: (String) -> Unit,
+    onCancel: () -> Unit,
+    onSubmit: () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.End,
+    ) {
+        TextField(
+            value = text,
+            onValueChange = onChange,
+            label = { Text("A editar mensagem") },
+            maxLines = 8, // sem singleLine: a altura acompanha o texto
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Row(horizontalArrangement = Arrangement.End) {
+            TextButton(onClick = onCancel) { Text("Cancelar") }
+            Button(onClick = onSubmit, enabled = text.isNotBlank()) { Text("Reenviar") }
         }
     }
 }
